@@ -1,77 +1,49 @@
-import passport from "passport";
-import { Strategy as LocalStrategy } from "passport-local";
-import { Express } from "express";
-import session from "express-session";
+import "dotenv/config";
+import { Express, Request, Response, NextFunction } from "express";
+import jwt from "jsonwebtoken";
 import { storage } from "./storage";
-import { User as SelectUser } from "@shared/schema";
 import { hashPassword, comparePasswords } from "./security";
+import { User } from "@shared/schema";
 
-declare global {
-  namespace Express {
-    interface User extends SelectUser {}
+const JWT_SECRET = process.env.JWT_SECRET || "fallback-secret";
+
+export interface AuthRequest extends Request {
+  user?: User;
+}
+
+export function authenticateToken(req: AuthRequest, res: Response, next: NextFunction) {
+  const authHeader = req.headers["authorization"];
+  const token = authHeader && authHeader.split(" ")[1];
+  if (!token) return res.sendStatus(401);
+
+  jwt.verify(token, JWT_SECRET, (err, user) => {
+    if (err) return res.sendStatus(403);
+    req.user = user as User;
+    next();
+  });
+}
+
+export function requireAdmin(req: AuthRequest, res: Response, next: NextFunction) {
+  if (!req.user || req.user.role !== "ADMIN") {
+    return res.sendStatus(403);
   }
+  next();
 }
 
 export function setupAuth(app: Express) {
-  const sessionSettings: session.SessionOptions = {
-    secret: process.env.SESSION_SECRET!,
-    resave: false,
-    saveUninitialized: false,
-    store: storage.sessionStore,
-  };
-
-  app.set("trust proxy", 1);
-  app.use(session(sessionSettings));
-  app.use(passport.initialize());
-  app.use(passport.session());
-
-  passport.use(
-    new LocalStrategy(async (username, password, done) => {
+  app.post("/api/auth/login", async (req, res) => {
+    const { username, password } = req.body;
+    try {
       const user = await storage.getUserByUsername(username);
       if (!user || !(await comparePasswords(password, user.password))) {
-        return done(null, false);
-      } else {
-        return done(null, user);
+        return res.status(401).json({ message: "Invalid credentials" });
       }
-    }),
-  );
-
-  passport.serializeUser((user, done) => done(null, user.id));
-  passport.deserializeUser(async (id: string, done) => {
-    const user = await storage.getUser(id);
-    done(null, user);
-  });
-
-  app.post("/api/register", async (req, res, next) => {
-    const existingUser = await storage.getUserByUsername(req.body.username);
-    if (existingUser) {
-      return res.status(400).send("Username already exists");
+      const token = jwt.sign({ id: user.id, username: user.username, role: user.role }, JWT_SECRET, {
+        expiresIn: "1h",
+      });
+      res.json({ token, role: user.role, id: user.id, username: user.username });
+    } catch (err) {
+      res.status(500).json({ message: "Internal server error" });
     }
-
-    const user = await storage.createUser({
-      ...req.body,
-      password: await hashPassword(req.body.password),
-    });
-
-    req.login(user, (err) => {
-      if (err) return next(err);
-      res.status(201).json(user);
-    });
-  });
-
-  app.post("/api/login", passport.authenticate("local"), (req, res) => {
-    res.status(200).json(req.user);
-  });
-
-  app.post("/api/logout", (req, res, next) => {
-    req.logout((err) => {
-      if (err) return next(err);
-      res.sendStatus(200);
-    });
-  });
-
-  app.get("/api/user", (req, res) => {
-    if (!req.isAuthenticated()) return res.sendStatus(401);
-    res.json(req.user);
   });
 }

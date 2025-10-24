@@ -1,0 +1,27 @@
+{
+  "version": "7",
+  "dialect": "mysql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "5",
+      "when": 1757911227957,
+      "tag": "0000_wandering_dracula",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "5",
+      "when": 1757957328324,
+      "tag": "0001_ambiguous_cannonball",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "5",
+      "when": 1757959921063,
+      "tag": "0002_windy_baron_zemo",
+      "breakpoints": true
+    }
+  ]
+}

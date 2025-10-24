@@ -1,4 +1,4 @@
-import { createContext, ReactNode, useContext } from "react";
+import { createContext, ReactNode, useContext, useEffect } from "react";
 import {
   useQuery,
   useMutation,
@@ -12,7 +12,7 @@ type AuthContextType = {
   user: SelectUser | null;
   isLoading: boolean;
   error: Error | null;
-  loginMutation: UseMutationResult<SelectUser, Error, LoginData>;
+  loginMutation: UseMutationResult<{ token: string; role: string; id: string; username: string }, Error, LoginData>;
   logoutMutation: UseMutationResult<void, Error, void>;
   registerMutation: UseMutationResult<SelectUser, Error, InsertUser>;
 };
@@ -20,8 +20,10 @@ type AuthContextType = {
 type LoginData = Pick<InsertUser, "username" | "password">;
 
 export const AuthContext = createContext<AuthContextType | null>(null);
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const { toast } = useToast();
+
   const {
     data: user,
     error,
@@ -31,13 +33,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     queryFn: getQueryFn({ on401: "returnNull" }),
   });
 
-  const loginMutation = useMutation({
+  const loginMutation = useMutation<{ token: string; role: string; id: string; username: string }, Error, LoginData>({
     mutationFn: async (credentials: LoginData) => {
-      const res = await apiRequest("POST", "/api/login", credentials);
-      return await res.json();
+      const res = await apiRequest("POST", "/api/auth/login", credentials);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || "Login failed");
+      return data;
     },
-    onSuccess: (user: SelectUser) => {
-      queryClient.setQueryData(["/api/user"], user);
+    onSuccess: (data) => {
+      localStorage.setItem("token", data.token);
+      localStorage.setItem("user", JSON.stringify({ id: data.id, username: data.username, role: data.role }));
+      // Set user data
+      queryClient.setQueryData(["/api/user"], { id: data.id, username: data.username, role: data.role });
     },
     onError: (error: Error) => {
       toast({
@@ -67,6 +74,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const logoutMutation = useMutation({
     mutationFn: async () => {
+      localStorage.removeItem("token");
       await apiRequest("POST", "/api/logout");
     },
     onSuccess: () => {
@@ -80,6 +88,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       });
     },
   });
+
+  // Check for token on mount
+  useEffect(() => {
+    const token = localStorage.getItem("token");
+    if (token && !user) {
+      queryClient.invalidateQueries({ queryKey: ["/api/user"] });
+    }
+  }, [user]);
 
   return (
     <AuthContext.Provider

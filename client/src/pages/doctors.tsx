@@ -51,7 +51,7 @@ export default function Doctors() {
   });
 
   const getPatientCount = (doctorId: string) => {
-    return patients.filter(patient => patient.assignedDoctorId === doctorId).length;
+    return patients.filter(patient => patient.assignedDoctorId === doctorId && patient.status === "Active").length;
   };
 
   const getWorkloadLevel = (patientCount: number) => {

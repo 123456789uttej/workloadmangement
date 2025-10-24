@@ -6,6 +6,8 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { AuthProvider } from "@/hooks/use-auth";
 import { ProtectedRoute } from "./lib/protected-route";
 import AuthPage from "@/pages/auth-page";
+import DoctorLoginPage from "@/pages/doctor-login";
+import DoctorDashboard from "@/pages/doctor-dashboard";
 import Dashboard from "@/pages/dashboard";
 import Patients from "@/pages/patients";
 import Doctors from "@/pages/doctors";
@@ -22,6 +24,8 @@ function Router() {
       <ProtectedRoute path="/rooms" component={Rooms} />
       <ProtectedRoute path="/reports" component={Reports} />
       <Route path="/auth" component={AuthPage} />
+      <Route path="/doctor-login" component={DoctorLoginPage} />
+      <ProtectedRoute path="/doctor-dashboard" component={DoctorDashboard} />
       <Route component={NotFound} />
     </Switch>
   );

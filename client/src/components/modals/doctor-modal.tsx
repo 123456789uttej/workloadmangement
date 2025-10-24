@@ -14,9 +14,10 @@ interface DoctorModalProps {
   isOpen: boolean;
   onClose: () => void;
   doctor?: Doctor | null;
+  viewOnly?: boolean;
 }
 
-export default function DoctorModal({ isOpen, onClose, doctor }: DoctorModalProps) {
+export default function DoctorModal({ isOpen, onClose, doctor, viewOnly = false }: DoctorModalProps) {
   const [formData, setFormData] = useState<InsertDoctor>({
     name: "",
     specialization: "",
@@ -120,7 +121,7 @@ export default function DoctorModal({ isOpen, onClose, doctor }: DoctorModalProp
             >
               <DialogHeader>
                 <DialogTitle className="flex items-center justify-between">
-                  {isEditing ? "Edit Doctor" : "Add New Doctor"}
+                  {viewOnly ? "View Doctor" : isEditing ? "Edit Doctor" : "Add New Doctor"}
                   <Button
                     variant="ghost"
                     size="sm"
@@ -141,6 +142,7 @@ export default function DoctorModal({ isOpen, onClose, doctor }: DoctorModalProp
                     onChange={(e) => setFormData({ ...formData, name: e.target.value })}
                     placeholder="Doctor name"
                     required
+                    disabled={viewOnly}
                     data-testid="input-doctor-name"
                   />
                 </div>
@@ -153,6 +155,7 @@ export default function DoctorModal({ isOpen, onClose, doctor }: DoctorModalProp
                     onChange={(e) => setFormData({ ...formData, specialization: e.target.value })}
                     placeholder="Medical specialization"
                     required
+                    disabled={viewOnly}
                     data-testid="input-doctor-specialization"
                   />
                 </div>
@@ -168,28 +171,31 @@ export default function DoctorModal({ isOpen, onClose, doctor }: DoctorModalProp
                     min="0"
                     max="50"
                     required
+                    disabled={viewOnly}
                     data-testid="input-doctor-experience"
                   />
                 </div>
 
-                <DialogFooter className="flex gap-2">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={onClose}
-                    disabled={isPending}
-                    data-testid="button-cancel-doctor"
-                  >
-                    Cancel
-                  </Button>
-                  <Button
-                    type="submit"
-                    disabled={isPending}
-                    data-testid="button-save-doctor"
-                  >
-                    {isPending ? "Saving..." : isEditing ? "Update Doctor" : "Add Doctor"}
-                  </Button>
-                </DialogFooter>
+                {!viewOnly && (
+                  <DialogFooter className="flex gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={onClose}
+                      disabled={isPending}
+                      data-testid="button-cancel-doctor"
+                    >
+                      Cancel
+                    </Button>
+                    <Button
+                      type="submit"
+                      disabled={isPending}
+                      data-testid="button-save-doctor"
+                    >
+                      {isPending ? "Saving..." : isEditing ? "Update Doctor" : "Add Doctor"}
+                    </Button>
+                  </DialogFooter>
+                )}
               </form>
             </motion.div>
           </DialogContent>

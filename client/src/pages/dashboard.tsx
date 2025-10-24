@@ -31,10 +31,10 @@ export default function Dashboard() {
     queryKey: ["/api/rooms"],
   });
 
-  const totalPatients = patients.length;
+  const totalPatients = patients.filter(patient => patient.status === "Active").length;
   const totalDoctors = doctors.length;
   const emptyRooms = rooms.filter(room => room.status === "Available").length;
-  const criticalPatients = patients.filter(patient => patient.condition === "Critical").length;
+  const criticalPatients = patients.filter(patient => patient.condition === "Critical" && patient.status === "Active").length;
 
   const recentActivities = patients
     .filter(patient => patient.status === "Active")

@@ -41,6 +41,12 @@ const navigationItems = [
   },
 ];
 
+const flexClipAnimation = {
+  initial: { opacity: 0, scale: 0.8, y: 10 },
+  animate: { opacity: 1, scale: 1, y: 0 },
+  transition: { duration: 0.8, ease: "easeOut" },
+};
+
 export default function Sidebar() {
   const [location] = useLocation();
   const { logoutMutation } = useAuth();
@@ -60,10 +66,22 @@ export default function Sidebar() {
         {/* Logo */}
         <div className="flex items-center justify-center h-16 border-b border-border">
           <div className="flex items-center space-x-2">
-            <div className="w-8 h-8 bg-primary rounded-lg flex items-center justify-center">
+            <motion.div
+              className="w-8 h-8 bg-primary rounded-lg flex items-center justify-center"
+              initial={flexClipAnimation.initial}
+              animate={flexClipAnimation.animate}
+              transition={flexClipAnimation.transition}
+            >
               <Hospital className="text-primary-foreground text-sm" />
-            </div>
-            <span className="text-lg font-semibold text-foreground">HospitalMS</span>
+            </motion.div>
+            <motion.span
+              className="text-lg font-semibold text-foreground"
+              initial={flexClipAnimation.initial}
+              animate={flexClipAnimation.animate}
+              transition={flexClipAnimation.transition}
+            >
+              Uttej Multispeciality hospital
+            </motion.span>
           </div>
         </div>
 

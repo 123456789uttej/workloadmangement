@@ -1,22 +1,33 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { motion } from "framer-motion";
+import { motion, AnimatePresence } from "framer-motion";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Label } from "@/components/ui/label";
+import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/components/ui/sheet";
 import Sidebar from "@/components/layout/sidebar";
 import Header from "@/components/layout/header";
-import { Building, Bed, CheckCircle, Underline } from "lucide-react";
+import PatientModal from "@/components/modals/patient-modal";
+import DoctorModal from "@/components/modals/doctor-modal";
+import { Building, Bed, CheckCircle } from "lucide-react";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
-import type { Room, Patient } from "@shared/schema";
+import type { Room, Patient, Doctor } from "@shared/schema";
 
 export default function Rooms() {
   const [floorFilter, setFloorFilter] = useState("all");
   const [typeFilter, setTypeFilter] = useState("all");
   const [selectedPatient, setSelectedPatient] = useState("");
   const [selectedRoom, setSelectedRoom] = useState("");
+  const [patientModalOpen, setPatientModalOpen] = useState(false);
+  const [doctorModalOpen, setDoctorModalOpen] = useState(false);
+  const [selectedPatientForModal, setSelectedPatientForModal] = useState<Patient | null>(null);
+  const [selectedDoctorForModal, setSelectedDoctorForModal] = useState<Doctor | null>(null);
+  const [isPanelOpen, setIsPanelOpen] = useState(false);
+  const [selectedPatientForPanel, setSelectedPatientForPanel] = useState<Patient | null>(null);
+  const [selectedDoctorForPanel, setSelectedDoctorForPanel] = useState<Doctor | null>(null);
+  const [selectedRoomForPanel, setSelectedRoomForPanel] = useState<Room | null>(null);
   const { toast } = useToast();
 
   const { data: rooms = [], isLoading: roomsLoading } = useQuery<Room[]>({
@@ -27,27 +38,22 @@ export default function Rooms() {
     queryKey: ["/api/patients"],
   });
 
-  const assignRoomMutation = useMutation({
+  const { data: doctors = [] } = useQuery<Doctor[]>({
+    queryKey: ["/api/doctors"],
+  });
+
+
+  const assignRoomMutation = useMutation<Patient, Error, { patientId: string; roomId: string }>({
     mutationFn: async ({ patientId, roomId }: { patientId: string; roomId: string }) => {
-      const room = rooms.find(r => r.id === roomId);
-      const patient = patients.find(p => p.id === patientId);
-      
-      if (!room || !patient) throw new Error("Room or patient not found");
-
-      // Update room status
-      await apiRequest("PUT", `/api/rooms/${roomId}`, {
-        status: "Occupied",
-        patientId: patientId
-      });
-
-      // Update patient room assignment
-      await apiRequest("PUT", `/api/patients/${patientId}`, {
-        roomNumber: room.number
-      });
+      // Call new atomic assign-room API endpoint
+      const res = await apiRequest("PUT", `/api/patients/${patientId}/assign-room`, { roomId });
+      const updatedPatient = await res.json();
+      return updatedPatient;
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/rooms"] });
+    onSuccess: (updatedPatient: Patient) => {
+      // Invalidate both patients and rooms queries to ensure data consistency
       queryClient.invalidateQueries({ queryKey: ["/api/patients"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/rooms"] });
       setSelectedPatient("");
       setSelectedRoom("");
       toast({
@@ -64,56 +70,96 @@ export default function Rooms() {
     },
   });
 
+  const synchronizeRoomsMutation = useMutation({
+    mutationFn: async () => {
+      await apiRequest("POST", "/api/synchronize-rooms");
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/rooms"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/patients"] });
+    },
+    onError: () => {
+      toast({
+        title: "Error",
+        description: "Failed to synchronize room statuses",
+        variant: "destructive",
+      });
+    },
+  });
+
+  const dischargePatientMutation = useMutation<Patient, Error, { patientId: string; roomId: string }>({
+    mutationFn: async ({ patientId, roomId }: { patientId: string; roomId: string }) => {
+      // Call new atomic discharge API endpoint
+      const res = await apiRequest("PUT", `/api/patients/${patientId}/discharge`);
+      const updatedPatient = await res.json();
+      return updatedPatient;
+    },
+    onSuccess: (updatedPatient: Patient) => {
+      // Invalidate both patients and rooms queries to ensure data consistency
+      queryClient.invalidateQueries({ queryKey: ["/api/patients"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/rooms"] });
+      setIsPanelOpen(false);
+      toast({
+        title: "Success",
+        description: "Patient discharged successfully",
+      });
+    },
+    onError: () => {
+      toast({
+        title: "Error",
+        description: "Failed to discharge patient",
+        variant: "destructive",
+      });
+    },
+  });
+
+  // Synchronize room statuses on component mount to fix any inconsistencies
+  useEffect(() => {
+    synchronizeRoomsMutation.mutate();
+  }, []);
+
   const totalRooms = rooms.length;
   const occupiedRooms = rooms.filter(room => room.status === "Occupied").length;
   const availableRooms = rooms.filter(room => room.status === "Available").length;
   const maintenanceRooms = rooms.filter(room => room.status === "Maintenance").length;
 
-  const floors = Array.from(new Set(rooms.map(room => room.floor))).sort();
-  const roomTypes = Array.from(new Set(rooms.map(room => room.type)));
+  const floors = ["all", ...Array.from(new Set(rooms.map(room => room.floor))).sort()];
+  const roomTypes = ["all", ...Array.from(new Set(rooms.map(room => room.type)))];
 
   const filteredRooms = rooms.filter(room => {
     const matchesFloor = floorFilter === "all" || room.floor.toString() === floorFilter;
     const matchesType = typeFilter === "all" || room.type === typeFilter;
     return matchesFloor && matchesType;
+  }).sort((a, b) => {
+    if (a.floor !== b.floor) {
+      return a.floor - b.floor;
+    }
+    return parseInt(a.number) - parseInt(b.number);
   });
 
-  const unassignedPatients = patients.filter(patient => 
+  const unassignedPatients = patients.filter(patient =>
     !patient.roomNumber && patient.status === "Active"
   );
 
-  const availableRoomsForAssignment = rooms.filter(room => room.status === "Available");
+  const dischargedPatients = patients.filter(patient =>
+    patient.status === "Discharged"
+  );
 
-  const getRoomStatusColor = (status: string) => {
-    switch (status) {
-      case "Available":
-        return "bg-success hover:bg-success/90";
-      case "Occupied":
-        return "bg-destructive hover:bg-destructive/90";
-      case "Maintenance":
-        return "bg-warning hover:bg-warning/90";
-      default:
-        return "bg-muted hover:bg-muted/90";
-    }
-  };
+  const dischargedPatientsCount = dischargedPatients.length;
+
+  const availableRoomsForAssignment = rooms.filter(room => room.status === "Available");
 
   const getPatientInRoom = (roomNumber: string) => {
     return patients.find(patient => patient.roomNumber === roomNumber);
   };
 
   const handleRoomClick = (room: Room) => {
-    const patient = getPatientInRoom(room.number);
-    if (patient) {
-      toast({
-        title: `Room ${room.number}`,
-        description: `Occupied by ${patient.name} (${patient.condition})`,
-      });
-    } else {
-      toast({
-        title: `Room ${room.number}`,
-        description: `${room.status} - ${room.type}`,
-      });
-    }
+    const patient = getPatientInRoom(room.number) || null;
+    const doctor = patient ? doctors.find(d => d.id === patient.assignedDoctorId) || null : null;
+    setSelectedPatientForPanel(patient);
+    setSelectedDoctorForPanel(doctor);
+    setSelectedRoomForPanel(room);
+    setIsPanelOpen(true);
   };
 
   const handleAssignRoom = () => {
@@ -237,138 +283,349 @@ export default function Rooms() {
             {/* Room Grid */}
             <Card className="border-border">
               <CardContent className="p-6">
-                <div className="flex items-center justify-between mb-6">
+                <motion.div
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.3, delay: 0.2 }}
+                  className="flex items-center justify-between mb-6"
+                >
                   <h3 className="text-lg font-semibold text-foreground">Room Status Grid</h3>
-                  <div className="flex space-x-2">
+                  <motion.div
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    transition={{ duration: 0.3, delay: 0.4 }}
+                    className="flex space-x-2"
+                  >
                     <Select value={floorFilter} onValueChange={setFloorFilter}>
                       <SelectTrigger className="w-32" data-testid="select-floor-filter">
-                        <SelectValue placeholder="All Floors" />
+                        <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="all">All Floors</SelectItem>
                         {floors.map(floor => (
-                          <SelectItem key={floor} value={floor.toString()}>
-                            Floor {floor}
-                          </SelectItem>
+                          floor === "all" ? (
+                            <SelectItem key="all" value="all">All Floors</SelectItem>
+                          ) : (
+                            <SelectItem key={floor} value={floor.toString()}>
+                              Floor {floor}
+                            </SelectItem>
+                          )
                         ))}
                       </SelectContent>
                     </Select>
                     <Select value={typeFilter} onValueChange={setTypeFilter}>
                       <SelectTrigger className="w-32" data-testid="select-type-filter">
-                        <SelectValue placeholder="All Types" />
+                        <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="all">All Types</SelectItem>
                         {roomTypes.map(type => (
-                          <SelectItem key={type} value={type}>
-                            {type}
-                          </SelectItem>
+                          type === "all" ? (
+                            <SelectItem key="all" value="all">All Types</SelectItem>
+                          ) : (
+                            <SelectItem key={type} value={type}>
+                              {type}
+                            </SelectItem>
+                          )
                         ))}
                       </SelectContent>
                     </Select>
-                  </div>
-                </div>
+                  </motion.div>
+                </motion.div>
 
-                <div className="grid grid-cols-10 gap-2">
-                  {roomsLoading ? (
-                    <div className="col-span-10 text-center py-8 text-muted-foreground">
-                      Loading rooms...
-                    </div>
-                  ) : (
-                    filteredRooms.map((room) => (
-                      <motion.div
-                        key={room.id}
-                        whileHover={{ scale: 1.1 }}
-                        whileTap={{ scale: 0.95 }}
-                        className="relative group"
-                        data-testid={`room-${room.number}`}
-                      >
-                        <Button
-                          className={`w-12 h-12 rounded-lg flex items-center justify-center cursor-pointer transition-all ${getRoomStatusColor(room.status)}`}
-                          onClick={() => handleRoomClick(room)}
-                          variant="ghost"
+                {roomsLoading ? (
+                  <div className="text-center py-8 text-muted-foreground">
+                    Loading rooms...
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-4 md:grid-cols-6 lg:grid-cols-8 gap-4">
+                    {filteredRooms.map((room) => {
+                      const patient = getPatientInRoom(room.number);
+                      const isOccupied = room.status === "Occupied";
+                      const isActivePatient = patient && patient.status === "Active";
+                      const isDischargedPatient = patient && patient.status === "Discharged";
+                      const isMaintenance = room.status === "Maintenance";
+
+                      let buttonClass = "";
+                      let animationClass = "";
+
+                      if (isMaintenance) {
+                        buttonClass = "bg-warning hover:bg-warning/90 text-warning-foreground";
+                      } else if (isOccupied && isActivePatient) {
+                        buttonClass = "bg-destructive hover:bg-destructive/90 text-destructive-foreground";
+                        animationClass = "animate-pulse";
+                      } else if (isOccupied && isDischargedPatient) {
+                        buttonClass = "bg-destructive hover:bg-destructive/90 text-destructive-foreground";
+                      } else {
+                        buttonClass = "bg-success hover:bg-success/90 text-success-foreground shadow-lg shadow-green-500/50";
+                      }
+
+                      return (
+                        <motion.div
+                          key={room.id}
+                          initial={{ opacity: 0, scale: 0.8 }}
+                          animate={{ opacity: 1, scale: 1 }}
+                          transition={{ duration: 0.3 }}
+                          className="flex justify-center"
                         >
-                          <span className="text-white text-xs font-medium">{room.number}</span>
-                        </Button>
-                        <div className="absolute bottom-14 left-1/2 transform -translate-x-1/2 bg-card border border-border rounded-lg p-2 text-xs opacity-0 group-hover:opacity-100 transition-opacity z-10 whitespace-nowrap shadow-lg">
-                          <p className="font-medium">Room {room.number} - {room.status}</p>
-                          <p className="text-muted-foreground">{room.type}</p>
-                          {room.status === "Occupied" && (
-                            <p className="text-muted-foreground">
-                              Patient: {getPatientInRoom(room.number)?.name || "Unknown"}
-                            </p>
-                          )}
-                        </div>
-                      </motion.div>
-                    ))
-                  )}
-                </div>
+                          <Button
+                            className={`w-16 h-16 text-lg font-bold ${buttonClass} ${animationClass}`}
+                            onClick={() => handleRoomClick(room)}
+                          >
+                            {room.number}
+                          </Button>
+                        </motion.div>
+                      );
+                    })}
+                  </div>
+                )}
               </CardContent>
             </Card>
 
             {/* Room Assignment */}
-            <Card className="border-border">
-              <CardContent className="p-6">
-                <h3 className="text-lg font-semibold text-foreground mb-4">Room Assignment</h3>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                  <div>
-                    <Label htmlFor="patient-select" className="text-sm font-medium text-foreground mb-2 block">
-                      Select Patient
-                    </Label>
-                    <Select value={selectedPatient} onValueChange={setSelectedPatient}>
-                      <SelectTrigger id="patient-select" data-testid="select-patient-assignment">
-                        <SelectValue placeholder="Choose patient..." />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {unassignedPatients.length === 0 ? (
-                          <SelectItem value="none" disabled>No unassigned patients</SelectItem>
-                        ) : (
-                          unassignedPatients.map(patient => (
-                            <SelectItem key={patient.id} value={patient.id}>
-                              {patient.name} - {patient.condition}
-                            </SelectItem>
-                          ))
-                        )}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <div>
-                    <Label htmlFor="room-select" className="text-sm font-medium text-foreground mb-2 block">
-                      Available Room
-                    </Label>
-                    <Select value={selectedRoom} onValueChange={setSelectedRoom}>
-                      <SelectTrigger id="room-select" data-testid="select-room-assignment">
-                        <SelectValue placeholder="Choose room..." />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {availableRoomsForAssignment.length === 0 ? (
-                          <SelectItem value="none" disabled>No available rooms</SelectItem>
-                        ) : (
-                          availableRoomsForAssignment.map(room => (
-                            <SelectItem key={room.id} value={room.id}>
-                              Room {room.number} - {room.type}
-                            </SelectItem>
-                          ))
-                        )}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <div className="flex items-end">
-                    <Button
-                      onClick={handleAssignRoom}
-                      disabled={!selectedPatient || !selectedRoom || assignRoomMutation.isPending}
-                      className="w-full"
-                      data-testid="button-assign-room"
+            <motion.div
+              initial={{ opacity: 0, y: 20 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.5, delay: 0.6 }}
+            >
+              <Card className="bg-black border-black text-white shadow-2xl">
+                <CardContent className="p-6">
+                  <motion.h3
+                    className="text-lg font-semibold text-white mb-4"
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    transition={{ duration: 0.3, delay: 0.8 }}
+                  >
+                    Room Assignment
+                  </motion.h3>
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <motion.div
+                      initial={{ opacity: 0, x: -20 }}
+                      animate={{ opacity: 1, x: 0 }}
+                      transition={{ duration: 0.4, delay: 0.9 }}
                     >
-                      {assignRoomMutation.isPending ? "Assigning..." : "Assign Room"}
-                    </Button>
+                      <Label htmlFor="patient-select" className="text-sm font-medium text-white mb-2 block">
+                        Select Patient
+                      </Label>
+                      <Select value={selectedPatient} onValueChange={setSelectedPatient}>
+                        <SelectTrigger id="patient-select" className="bg-gray-800 border-gray-600 text-white" data-testid="select-patient-assignment">
+                          <SelectValue placeholder="Choose patient..." />
+                        </SelectTrigger>
+                        <SelectContent className="bg-gray-800 border-gray-600">
+                          {unassignedPatients.length === 0 ? (
+                            <SelectItem value="none" disabled className="text-gray-400">No unassigned patients</SelectItem>
+                          ) : (
+                            unassignedPatients.map(patient => (
+                              <SelectItem key={patient.id} value={patient.id} className="text-white hover:bg-gray-700">
+                                {patient.name} - {patient.condition}
+                              </SelectItem>
+                            ))
+                          )}
+                        </SelectContent>
+                      </Select>
+                    </motion.div>
+                    <motion.div
+                      initial={{ opacity: 0, x: -20 }}
+                      animate={{ opacity: 1, x: 0 }}
+                      transition={{ duration: 0.4, delay: 1.0 }}
+                    >
+                      <Label htmlFor="room-select" className="text-sm font-medium text-white mb-2 block">
+                        Available Room
+                      </Label>
+                      <Select value={selectedRoom} onValueChange={setSelectedRoom}>
+                        <SelectTrigger id="room-select" className="bg-gray-800 border-gray-600 text-white" data-testid="select-room-assignment">
+                          <SelectValue placeholder="Choose room..." />
+                        </SelectTrigger>
+                        <SelectContent className="bg-gray-800 border-gray-600">
+                          {availableRoomsForAssignment.length === 0 ? (
+                            <SelectItem value="none" disabled className="text-gray-400">No available rooms</SelectItem>
+                          ) : (
+                            availableRoomsForAssignment.map(room => (
+                              <SelectItem key={room.id} value={room.id} className="text-white hover:bg-gray-700">
+                                Room {room.number} - {room.type}
+                              </SelectItem>
+                            ))
+                          )}
+                        </SelectContent>
+                      </Select>
+                    </motion.div>
+                    <motion.div
+                      className="flex items-end"
+                      initial={{ opacity: 0, x: -20 }}
+                      animate={{ opacity: 1, x: 0 }}
+                      transition={{ duration: 0.4, delay: 1.1 }}
+                    >
+                      <Button
+                        onClick={handleAssignRoom}
+                        disabled={!selectedPatient || !selectedRoom || assignRoomMutation.isPending}
+                        className="w-full bg-red-600 hover:bg-red-700 text-white border-red-600 animate-pulse"
+                        data-testid="button-assign-room"
+                      >
+                        {assignRoomMutation.isPending ? "Assigning..." : "Assign Room"}
+                      </Button>
+                    </motion.div>
                   </div>
-                </div>
-              </CardContent>
-            </Card>
+                </CardContent>
+              </Card>
+            </motion.div>
           </motion.div>
         </main>
       </div>
+      <PatientModal
+        isOpen={patientModalOpen}
+        onClose={() => setPatientModalOpen(false)}
+        patient={selectedPatientForModal}
+        doctors={doctors}
+        viewOnly
+      />
+      <DoctorModal
+        isOpen={doctorModalOpen}
+        onClose={() => setDoctorModalOpen(false)}
+        doctor={selectedDoctorForModal}
+        viewOnly
+      />
+
+      <AnimatePresence>
+        {isPanelOpen && (
+          <Sheet open={isPanelOpen} onOpenChange={setIsPanelOpen}>
+            <SheetContent side="right" className="w-[400px] sm:w-[540px]">
+              <motion.div
+                initial={{ x: 300, opacity: 0 }}
+                animate={{ x: 0, opacity: 1 }}
+                exit={{ x: 300, opacity: 0 }}
+                transition={{ type: "spring", stiffness: 300, damping: 30 }}
+              >
+                <SheetHeader>
+                  <SheetTitle>Room {selectedRoomForPanel?.number} Details</SheetTitle>
+                  <SheetDescription>
+                    Patient information and assigned doctor details
+                  </SheetDescription>
+                </SheetHeader>
+                <div className="mt-6 space-y-4">
+                  {selectedRoomForPanel?.status === "Occupied" ? (
+                    selectedPatientForPanel ? (
+                      <motion.div
+                        initial={{ opacity: 0, y: 20 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ duration: 0.3 }}
+                        className="space-y-4"
+                      >
+                        <motion.div
+                          initial={{ opacity: 0, scale: 0.95 }}
+                          animate={{ opacity: 1, scale: 1 }}
+                          transition={{ duration: 0.4, delay: 0.1 }}
+                          className="p-6 bg-card rounded-lg border shadow-lg hover:shadow-xl transition-shadow"
+                        >
+                          <h3 className="text-lg font-semibold text-foreground mb-4 flex items-center">
+                            <span className="mr-2">🏥</span> Patient Information
+                          </h3>
+                          <div className="space-y-3">
+                            <p className="text-sm">
+                              <span className="font-medium">Name:</span> {selectedPatientForPanel.name}
+                            </p>
+                            <p className="text-sm">
+                              <span className="font-medium">Age:</span> {selectedPatientForPanel.age}
+                            </p>
+                            <p className="text-sm">
+                              <span className="font-medium">Disease:</span> {selectedPatientForPanel.disease}
+                            </p>
+                            <p className="text-sm">
+                              <span className="font-medium">Condition:</span>{" "}
+                              <span className={`px-2 py-1 rounded text-xs font-medium ${
+                                selectedPatientForPanel.condition === "Critical" ? "bg-destructive text-destructive-foreground" :
+                                selectedPatientForPanel.condition === "Moderate" ? "bg-warning text-warning-foreground" :
+                                "bg-success text-success-foreground"
+                              }`}>
+                                {selectedPatientForPanel.condition}
+                              </span>
+                            </p>
+                            <p className="text-sm">
+                              <span className="font-medium">Status:</span> {selectedPatientForPanel.status}
+                            </p>
+                            <p className="text-sm">
+                              <span className="font-medium">Date of Join:</span> {new Date(selectedPatientForPanel.createdAt!).toLocaleDateString()}
+                            </p>
+                          </div>
+                        </motion.div>
+
+                        {selectedDoctorForPanel && (
+                          <motion.div
+                            initial={{ opacity: 0, scale: 0.95 }}
+                            animate={{ opacity: 1, scale: 1 }}
+                            transition={{ duration: 0.4, delay: 0.2 }}
+                            className="p-6 bg-card rounded-lg border shadow-lg hover:shadow-xl transition-shadow"
+                          >
+                            <h3 className="text-lg font-semibold text-foreground mb-4 flex items-center">
+                              <span className="mr-2">👨‍⚕️</span> Assigned Doctor
+                            </h3>
+                            <div className="space-y-3">
+                              <p className="text-sm">
+                                <span className="font-medium">Name:</span> {selectedDoctorForPanel.name}
+                              </p>
+                              <p className="text-sm">
+                                <span className="font-medium">Specialization:</span> {selectedDoctorForPanel.specialization}
+                              </p>
+                              <p className="text-sm">
+                                <span className="font-medium">Experience:</span> {selectedDoctorForPanel.experience} years
+                              </p>
+                            </div>
+                          </motion.div>
+                        )}
+
+                        {!selectedDoctorForPanel && (
+                          <motion.div
+                            initial={{ opacity: 0, y: 10 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            transition={{ duration: 0.3, delay: 0.3 }}
+                            className="p-4 bg-muted rounded-lg"
+                          >
+                            <p className="text-sm text-muted-foreground">No doctor assigned to this patient.</p>
+                          </motion.div>
+                        )}
+
+                        <motion.div
+                          initial={{ opacity: 0, y: 20 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          transition={{ duration: 0.3, delay: 0.4 }}
+                          className="flex justify-end"
+                        >
+                          <Button
+                            onClick={() => dischargePatientMutation.mutate({
+                              patientId: selectedPatientForPanel.id,
+                              roomId: selectedRoomForPanel!.id
+                            })}
+                            disabled={dischargePatientMutation.isPending}
+                            variant="destructive"
+                            className="bg-red-600 hover:bg-red-700"
+                          >
+                            {dischargePatientMutation.isPending ? "Discharging..." : "Discharge Patient"}
+                          </Button>
+                        </motion.div>
+                      </motion.div>
+                    ) : (
+                      <motion.div
+                        initial={{ opacity: 0, y: 20 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ duration: 0.3 }}
+                        className="p-4 bg-muted rounded-lg"
+                      >
+                        <p className="text-sm text-muted-foreground">Patient data not available for this occupied room.</p>
+                      </motion.div>
+                    )
+                  ) : (
+                    <motion.div
+                      initial={{ opacity: 0, y: 20 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ duration: 0.3 }}
+                      className="p-4 bg-muted rounded-lg"
+                    >
+                      <p className="text-sm text-muted-foreground">Room Available</p>
+                    </motion.div>
+                  )}
+                </div>
+              </motion.div>
+            </SheetContent>
+          </Sheet>
+        )}
+      </AnimatePresence>
     </div>
   );
 }
